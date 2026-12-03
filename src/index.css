@@ -1,0 +1,21 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand-orange: #F15A24;
+  --color-brand-rice: #FFF4DE;
+  --color-brand-charcoal: #211F1B;
+  --color-brand-chili: #8D351F;
+  --color-brand-gold: #D9A441;
+  --font-display: "Fraunces", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: #FFF4DE;
+  color: #211F1B;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
