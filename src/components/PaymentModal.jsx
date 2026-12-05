@@ -1,9 +1,23 @@
 import React, { useState } from 'react';
 import { CreditCard, Smartphone, Banknote, Lock, X, Loader2, CheckCircle2 } from 'lucide-react';
+import { createOrderServer, verifyPaymentServer } from '../api/client';
 
-export function PaymentModal({ isOpen, onClose, grandTotal, fulfillment, userPhone, onPaymentSuccess }) {
+export function PaymentModal({
+  isOpen,
+  onClose,
+  grandTotal,
+  fulfillment,
+  userPhone,
+  userName,
+  cart,
+  selectedLocation,
+  appliedPromo,
+  instructions,
+  onPaymentSuccess,
+}) {
   const [method, setMethod] = useState('upi');
   const [processing, setProcessing] = useState(false);
+  const [error, setError] = useState('');
 
   if (!isOpen) return null;
 
@@ -18,12 +32,90 @@ export function PaymentModal({ isOpen, onClose, grandTotal, fulfillment, userPho
     },
   ];
 
-  const handlePay = () => {
+  const handlePay = async () => {
+    setError('');
     setProcessing(true);
-    setTimeout(() => {
+    try {
+      const idempotencyKey =
+        crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+      const payloadItems = cart.map((i) =>
+        i.itemType === 'upsell'
+          ? { itemType: 'upsell', upsellItemId: i.upsellItemId, qty: i.qty }
+          : {
+              itemType: 'menu_item',
+              variantId: i.variantId,
+              addonIds: (i.addons || []).map((a) => a.id),
+              spiceLabel: i.spice,
+              qty: i.qty,
+            }
+      );
+
+      const res = await createOrderServer({
+        items: payloadItems,
+        fulfillment,
+        paymentMethod: method,
+        addressSnapshot: selectedLocation
+          ? {
+              name: selectedLocation.name,
+              city: selectedLocation.city || 'Bengaluru',
+              lat: selectedLocation.lat,
+              lng: selectedLocation.lng,
+            }
+          : null,
+        promoCode: appliedPromo?.code || null,
+        instructions,
+        idempotencyKey,
+      });
+
+      if (method === 'cod') {
+        setProcessing(false);
+        onPaymentSuccess(res.order);
+        return;
+      }
+
+      if (!window.Razorpay || !res.razorpayOrderId || !res.razorpayKeyId) {
+        throw new Error('Razorpay checkout is not configured yet.');
+      }
+
+      const rzp = new window.Razorpay({
+        key: res.razorpayKeyId,
+        amount: res.order.grand_total_paise,
+        currency: 'INR',
+        name: 'Barista Biryani',
+        description: `Order #${res.order.order_code}`,
+        order_id: res.razorpayOrderId,
+        prefill: {
+          name: userName || '',
+          contact: userPhone || '',
+        },
+        theme: { color: '#F15A24' },
+        handler: async (response) => {
+          try {
+            await verifyPaymentServer({
+              orderId: res.order.id,
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+            });
+            setProcessing(false);
+            onPaymentSuccess({ ...res.order, status: 'placed', payment_status: 'captured' });
+          } catch (err) {
+            setProcessing(false);
+            setError(err.message || 'Payment verification failed');
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setProcessing(false);
+          },
+        },
+      });
+      rzp.open();
+    } catch (err) {
       setProcessing(false);
-      onPaymentSuccess(method);
-    }, 1100);
+      setError(err.message || 'Could not place order');
+    }
   };
 
   return (
@@ -32,7 +124,7 @@ export function PaymentModal({ isOpen, onClose, grandTotal, fulfillment, userPho
         <div className="bg-[#211F1B] text-[#FFF4DE] px-5 py-4 flex items-center justify-between">
           <div>
             <h2 className="font-display font-bold text-lg">Checkout & Payment</h2>
-            <p className="text-xs text-[#FFF4DE]/70">Logged in as +91 {userPhone}</p>
+            <p className="text-xs text-[#FFF4DE]/70">Logged in as {userPhone}</p>
           </div>
           <button onClick={onClose} disabled={processing} className="p-1 rounded-full hover:bg-white/10 cursor-pointer">
             <X className="w-5 h-5" />
@@ -72,6 +164,8 @@ export function PaymentModal({ isOpen, onClose, grandTotal, fulfillment, userPho
               );
             })}
           </div>
+
+          {error && <p className="text-xs font-bold text-red-600">{error}</p>}
 
           <button
             onClick={handlePay}

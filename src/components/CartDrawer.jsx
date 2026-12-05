@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { X, Plus, Minus, Trash2, Bike, Store, Tag, Receipt, Sparkles, ArrowRight } from 'lucide-react';
-import { UPSELL_ITEMS, PROMO_CODES } from '../data/menuData';
+import { validateCartServer } from '../api/client';
 
 export function CartDrawer({
   isOpen,
   onClose,
   cart,
+  upsells = [],
   onUpdateQty,
   onRemoveItem,
   onAddUpsell,
@@ -24,20 +25,37 @@ export function CartDrawer({
 
   if (!isOpen) return null;
 
-  const handleApplyPromo = (codeToApply) => {
+  const handleApplyPromo = async (codeToApply) => {
     const code = (codeToApply || promoInput).trim().toUpperCase();
-    const found = PROMO_CODES.find((p) => p.code === code);
-    if (!found) {
-      setPromoError('Invalid coupon. Try BIRYANI50 or FIRST100');
-      return;
-    }
-    if (bill.itemTotal < found.minOrder) {
-      setPromoError(`Add ₹${found.minOrder - bill.itemTotal} more to apply ${found.code}`);
-      return;
-    }
+    if (!code) return;
     setPromoError('');
-    onApplyPromo(found);
-    setPromoInput('');
+    try {
+      const payloadItems = cart.map((i) =>
+        i.itemType === 'upsell'
+          ? { itemType: 'upsell', upsellItemId: i.upsellItemId, qty: i.qty }
+          : {
+              itemType: 'menu_item',
+              variantId: i.variantId,
+              addonIds: (i.addons || []).map((a) => a.id),
+              spiceLabel: i.spice,
+              qty: i.qty,
+            }
+      );
+      const res = await validateCartServer({
+        items: payloadItems,
+        fulfillment,
+        lat: selectedLocation?.lat,
+        lng: selectedLocation?.lng,
+        promoCode: code,
+      });
+      onApplyPromo({
+        code,
+        discount: Math.round(res.bill.discountPaise / 100),
+      });
+      setPromoInput('');
+    } catch (err) {
+      setPromoError(err.message || 'Invalid coupon');
+    }
   };
 
   return (
@@ -146,7 +164,9 @@ export function CartDrawer({
                   <Sparkles className="w-3.5 h-3.5 text-[#F15A24]" /> Complete Your Meal
                 </div>
                 <div className="flex gap-2.5 overflow-x-auto pb-1">
-                  {UPSELL_ITEMS.map((up) => (
+                  {upsells
+                    .filter((u) => u.is_available)
+                    .map((up) => (
                     <div
                       key={up.id}
                       className="min-w-[155px] bg-white border-2 border-[#211F1B]/20 rounded-xl p-3 flex flex-col justify-between shrink-0"
@@ -160,7 +180,7 @@ export function CartDrawer({
                         </div>
                       </div>
                       <div className="flex items-center justify-between mt-3">
-                        <span className="font-extrabold text-xs">₹{up.price}</span>
+                        <span className="font-extrabold text-xs">₹{Math.round(up.price_paise / 100)}</span>
                         <button
                           onClick={() => onAddUpsell(up)}
                           className="px-2.5 py-1 rounded-lg bg-[#FFF4DE] border border-[#211F1B] text-[#F15A24] font-extrabold text-xs hover:bg-[#F15A24] hover:text-white transition cursor-pointer"

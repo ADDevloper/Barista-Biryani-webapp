@@ -1,16 +1,25 @@
 import React, { useState } from 'react';
-import { Phone, ShieldCheck, X, ArrowRight, Loader2 } from 'lucide-react';
-import { sendOtp, verifyOtp } from '../api/client';
+import { Phone, User, X, ArrowRight, Loader2 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 export function AuthModal({ isOpen, onClose, onVerified }) {
+  const { sendPhoneOtp, verifyPhoneOtp, updateProfileName } = useAuth();
   const [phone, setPhone] = useState('');
-  const [step, setStep] = useState('phone'); // 'phone' | 'otp'
+  const [step, setStep] = useState('phone'); // 'phone' | 'otp' | 'name'
   const [otp, setOtp] = useState('');
-  const [demoOtpHint, setDemoOtpHint] = useState('');
+  const [fullName, setFullName] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   if (!isOpen) return null;
+
+  const resetAndClose = () => {
+    setStep('phone');
+    setOtp('');
+    setFullName('');
+    setError('');
+    onClose();
+  };
 
   const handleSendOtp = async (e) => {
     e.preventDefault();
@@ -22,11 +31,10 @@ export function AuthModal({ isOpen, onClose, onVerified }) {
     setError('');
     setLoading(true);
     try {
-      const data = await sendOtp(cleaned);
-      setDemoOtpHint(data.demoOtp || '');
+      await sendPhoneOtp(cleaned);
       setStep('otp');
     } catch (err) {
-      setError(err.message);
+      setError(err.message || 'Failed to send OTP');
     } finally {
       setLoading(false);
     }
@@ -34,20 +42,44 @@ export function AuthModal({ isOpen, onClose, onVerified }) {
 
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
-    if (otp.trim().length !== 4) {
-      setError('Enter the 4-digit OTP');
+    if (otp.trim().length !== 6) {
+      setError('Enter the 6-digit OTP');
       return;
     }
     setError('');
     setLoading(true);
     try {
-      const data = await verifyOtp(phone.replace(/\D/g, ''), otp.trim());
-      onVerified(data.user.phone, data.token);
+      const { profile } = await verifyPhoneOtp(phone.replace(/\D/g, ''), otp.trim());
+      if (!profile?.full_name) {
+        setStep('name');
+      } else {
+        setStep('phone');
+        setOtp('');
+        onVerified?.();
+      }
+    } catch (err) {
+      setError(err.message || 'Invalid OTP. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSaveName = async (e) => {
+    e.preventDefault();
+    if (fullName.trim().length < 2) {
+      setError('Please enter your name');
+      return;
+    }
+    setError('');
+    setLoading(true);
+    try {
+      await updateProfileName(fullName.trim());
       setStep('phone');
       setOtp('');
-      setDemoOtpHint('');
+      setFullName('');
+      onVerified?.();
     } catch (err) {
-      setError(err.message);
+      setError(err.message || 'Could not save name');
     } finally {
       setLoading(false);
     }
@@ -58,21 +90,29 @@ export function AuthModal({ isOpen, onClose, onVerified }) {
       <div className="w-full max-w-md bg-[#FFF4DE] border-2 border-[#211F1B] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
         <div className="bg-[#211F1B] text-[#FFF4DE] px-5 py-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Phone className="w-5 h-5 text-[#F15A24]" />
+            {step === 'name' ? (
+              <User className="w-5 h-5 text-[#F15A24]" />
+            ) : (
+              <Phone className="w-5 h-5 text-[#F15A24]" />
+            )}
             <h2 className="font-display font-bold text-lg">
-              {step === 'phone' ? 'Login with Mobile No.' : 'Verify OTP'}
+              {step === 'phone'
+                ? 'Login with Mobile No.'
+                : step === 'otp'
+                  ? 'Verify SMS OTP'
+                  : 'One Last Step'}
             </h2>
           </div>
-          <button onClick={onClose} className="p-1 rounded-full hover:bg-white/10 cursor-pointer">
+          <button onClick={resetAndClose} className="p-1 rounded-full hover:bg-white/10 cursor-pointer">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="p-5">
-          {step === 'phone' ? (
+          {step === 'phone' && (
             <form onSubmit={handleSendOtp} className="space-y-4">
               <p className="text-sm text-[#211F1B]/75">
-                Enter your mobile number. Your browser will remember you for 30 days.
+                Enter your mobile number. You’ll stay signed in automatically across visits.
               </p>
               <div className="flex items-center bg-white border-2 border-[#211F1B] rounded-xl overflow-hidden focus-within:border-[#F15A24]">
                 <span className="px-3.5 py-3 bg-[#FFF4DE] border-r border-[#211F1B]/15 font-bold text-sm">
@@ -97,10 +137,13 @@ export function AuthModal({ isOpen, onClose, onVerified }) {
                 {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <>Send OTP <ArrowRight className="w-4 h-4" /></>}
               </button>
             </form>
-          ) : (
+          )}
+
+          {step === 'otp' && (
             <form onSubmit={handleVerifyOtp} className="space-y-4">
               <p className="text-sm text-[#211F1B]/75">
-                We’ve sent a 4-digit code to <span className="font-bold text-[#211F1B]">+91 {phone}</span>.{' '}
+                We’ve sent a 6-digit SMS code to{' '}
+                <span className="font-bold text-[#211F1B]">+91 {phone}</span>.{' '}
                 <button
                   type="button"
                   onClick={() => {
@@ -114,25 +157,44 @@ export function AuthModal({ isOpen, onClose, onVerified }) {
               </p>
               <input
                 type="text"
-                maxLength={4}
+                maxLength={6}
                 value={otp}
                 onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
-                placeholder="• • • •"
-                className="w-full py-3 px-4 text-center text-2xl font-extrabold tracking-[0.5em] bg-white border-2 border-[#211F1B] rounded-xl outline-none focus:border-[#F15A24]"
+                placeholder="• • • • • •"
+                className="w-full py-3 px-4 text-center text-2xl font-extrabold tracking-[0.4em] bg-white border-2 border-[#211F1B] rounded-xl outline-none focus:border-[#F15A24]"
                 autoFocus
               />
-              {demoOtpHint && (
-                <p className="text-[11px] text-[#8D351F] font-semibold flex items-center gap-1">
-                  <ShieldCheck className="w-4 h-4" /> Dev OTP from backend: <span className="font-extrabold">{demoOtpHint}</span>
-                </p>
-              )}
               {error && <p className="text-xs font-bold text-red-600">{error}</p>}
               <button
                 type="submit"
                 disabled={loading}
                 className="w-full py-3.5 rounded-xl bg-[#211F1B] text-[#FFF4DE] font-extrabold border-2 border-[#211F1B] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70"
               >
-                {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Verify & Remember Me'}
+                {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Verify & Continue'}
+              </button>
+            </form>
+          )}
+
+          {step === 'name' && (
+            <form onSubmit={handleSaveName} className="space-y-4">
+              <p className="text-sm text-[#211F1B]/75">
+                What should we call you? Your name helps our kitchen label your handi and coordinate delivery.
+              </p>
+              <input
+                type="text"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Your full name"
+                className="w-full px-4 py-3 text-base font-bold bg-white border-2 border-[#211F1B] rounded-xl outline-none focus:border-[#F15A24]"
+                autoFocus
+              />
+              {error && <p className="text-xs font-bold text-red-600">{error}</p>}
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-3.5 rounded-xl bg-[#F15A24] text-white font-extrabold border-2 border-[#211F1B] shadow-[3px_3px_0px_#211F1B] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70"
+              >
+                {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save & Continue'}
               </button>
             </form>
           )}

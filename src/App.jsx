@@ -1,6 +1,11 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { Routes, Route, useNavigate, useLocation } from 'react-router-dom';
 import { ShoppingBag, User, Navigation, AlertTriangle, ChevronRight } from 'lucide-react';
-import { fetchCurrentUser } from './api/client';
+import { fetchMenuCatalog, fetchUserOrders } from './api/client';
+import { supabase } from './lib/supabaseClient';
+import { useAuth } from './context/AuthContext';
+import { ProtectedRoute } from './components/ProtectedRoute';
+import { LoginPage } from './components/LoginPage';
 import { BrandLogo } from './components/BrandLogo';
 import { LocationGateModal } from './components/LocationGateModal';
 import { MenuCustomizer } from './components/MenuCustomizer';
@@ -9,46 +14,105 @@ import { AuthModal } from './components/AuthModal';
 import { PaymentModal } from './components/PaymentModal';
 import { LiveTrackingScreen } from './components/LiveTrackingScreen';
 import { AccountScreen } from './components/AccountScreen';
-import { SERVICEABLE_LOCATIONS, INITIAL_PAST_ORDERS, BIRYANI_PRODUCT } from './data/menuData';
+import { KitchenDashboard } from './components/KitchenDashboard';
+
+const DEFAULT_LOCATION = {
+  id: 'loc-1',
+  name: 'Indiranagar, 100 Feet Road',
+  city: 'Bengaluru',
+  lat: 12.9784,
+  lng: 77.6408,
+  eta: '25 mins',
+  fee: 35,
+  serviceable: true,
+};
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('menu'); // 'menu' | 'track' | 'account'
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { user, profile, signOut } = useAuth();
+  const activeTab =
+    location.pathname === '/track'
+      ? 'track'
+      : location.pathname === '/account'
+        ? 'account'
+        : 'menu';
+
+  const [catalog, setCatalog] = useState(null);
   const [selectedLocation, setSelectedLocation] = useState(() => {
     try {
       const saved = localStorage.getItem('bb_location');
-      return saved ? JSON.parse(saved) : SERVICEABLE_LOCATIONS[0];
+      return saved ? JSON.parse(saved) : DEFAULT_LOCATION;
     } catch {
-      return SERVICEABLE_LOCATIONS[0];
+      return DEFAULT_LOCATION;
     }
   });
   const [isLocationOpen, setIsLocationOpen] = useState(false);
 
   const [cart, setCart] = useState([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
-  const [fulfillment, setFulfillment] = useState('delivery'); // 'delivery' | 'pickup'
+  const [fulfillment, setFulfillment] = useState('delivery');
   const [appliedPromo, setAppliedPromo] = useState(null);
   const [instructions, setInstructions] = useState('');
 
-  const [userPhone, setUserPhone] = useState('');
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [pendingCheckout, setPendingCheckout] = useState(false);
   const [isPaymentOpen, setIsPaymentOpen] = useState(false);
 
   const [activeOrder, setActiveOrder] = useState(null);
-  const [trackingStage, setTrackingStage] = useState(0);
-  const [pastOrders, setPastOrders] = useState(INITIAL_PAST_ORDERS);
+  const [activeDelivery, setActiveDelivery] = useState(null);
+  const [pastOrders, setPastOrders] = useState([]);
 
   useEffect(() => {
-    const token = localStorage.getItem('bb_auth_token');
-    if (!token) return;
-    fetchCurrentUser(token)
-      .then((data) => {
-        if (data?.user?.phone) setUserPhone(data.user.phone);
-      })
-      .catch(() => {
-        localStorage.removeItem('bb_auth_token');
-      });
+    fetchMenuCatalog().then(setCatalog).catch(console.error);
   }, []);
+
+  useEffect(() => {
+    if (!user?.id) {
+      setPastOrders([]);
+      setActiveOrder(null);
+      setActiveDelivery(null);
+      return;
+    }
+    fetchUserOrders(user.id)
+      .then((orders) => {
+        setPastOrders(orders);
+        const live = orders.find((o) =>
+          ['placed', 'accepted', 'preparing', 'ready', 'out_for_delivery'].includes(o.status)
+        );
+        if (live) {
+          setActiveOrder(live);
+          setActiveDelivery(live.deliveries?.[0] || null);
+        }
+      })
+      .catch(console.error);
+  }, [user?.id]);
+
+  // Realtime subscription for active order & delivery
+  useEffect(() => {
+    if (!activeOrder?.id) return;
+    const channel = supabase
+      .channel(`order-track-${activeOrder.id}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'orders', filter: `id=eq.${activeOrder.id}` },
+        (payload) => {
+          setActiveOrder((prev) => (prev ? { ...prev, ...payload.new } : payload.new));
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'deliveries', filter: `order_id=eq.${activeOrder.id}` },
+        (payload) => {
+          setActiveDelivery(payload.new);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [activeOrder?.id]);
 
   const handleSelectLocation = (loc) => {
     setSelectedLocation(loc);
@@ -61,18 +125,18 @@ export default function App() {
 
   const cartCount = cart.reduce((sum, item) => sum + item.qty, 0);
 
-  // Estimate Bill Calculation
   const bill = useMemo(() => {
     const itemTotal = cart.reduce((sum, item) => sum + item.unitPrice * item.qty, 0);
-    const packaging = cart.length > 0 ? 25 : 0;
+    const packaging =
+      cart.length > 0 ? Math.round((catalog?.kitchen?.packaging_fee_paise ?? 2500) / 100) : 0;
     const deliveryFee =
       cart.length === 0 || fulfillment === 'pickup' ? 0 : selectedLocation?.fee || 35;
-    const gst = Math.round(itemTotal * 0.05);
-    const discount =
-      appliedPromo && itemTotal >= appliedPromo.minOrder ? appliedPromo.discount : 0;
+    const gstPct = Number(catalog?.kitchen?.gst_percent ?? 5) / 100;
+    const gst = Math.round(itemTotal * gstPct);
+    const discount = appliedPromo?.discount || 0;
     const grandTotal = Math.max(0, itemTotal + packaging + deliveryFee + gst - discount);
     return { itemTotal, packaging, deliveryFee, gst, discount, grandTotal };
-  }, [cart, fulfillment, selectedLocation, appliedPromo]);
+  }, [cart, fulfillment, selectedLocation, appliedPromo, catalog]);
 
   const handleAddToCart = (newItem) => {
     setCart((prev) => {
@@ -86,32 +150,34 @@ export default function App() {
     });
   };
 
-  const handleQuickAdd = (size) => {
+  const handleQuickAdd = (product, size) => {
     handleAddToCart({
       cartItemId: `${size.id}-medium-`,
-      name: BIRYANI_PRODUCT.name,
-      sizeId: size.id,
+      itemType: 'menu_item',
+      menuItemId: product.id,
+      variantId: size.id,
+      name: product.name,
+      sizeId: size.code,
       sizeLabel: size.label,
       spice: 'Medium',
       addons: [],
-      unitPrice: size.price,
+      unitPrice: Math.round(size.price_paise / 100),
       qty: 1,
     });
   };
 
-  const handleUpdateSizeQty = (sizeId, delta) => {
+  const handleUpdateSizeQty = (variantId, delta) => {
     setCart((prev) => {
       if (delta > 0) {
-        const idx = prev.findIndex((i) => i.sizeId === sizeId);
+        const idx = prev.findIndex((i) => i.variantId === variantId);
         if (idx !== -1) {
           return prev.map((item, i) => (i === idx ? { ...item, qty: item.qty + 1 } : item));
         }
         return prev;
       }
-      // delta < 0: decrement the last matching item for this sizeId
       let lastIdx = -1;
       for (let i = prev.length - 1; i >= 0; i--) {
-        if (prev[i].sizeId === sizeId) {
+        if (prev[i].variantId === variantId) {
           lastIdx = i;
           break;
         }
@@ -126,12 +192,14 @@ export default function App() {
   const handleAddUpsell = (upsell) => {
     handleAddToCart({
       cartItemId: `upsell-${upsell.id}`,
+      itemType: 'upsell',
+      upsellItemId: upsell.id,
       name: upsell.name,
       sizeId: 'standard',
       sizeLabel: 'Add-on',
       spice: '',
       addons: [],
-      unitPrice: upsell.price,
+      unitPrice: Math.round(upsell.price_paise / 100),
       qty: 1,
     });
   };
@@ -155,7 +223,7 @@ export default function App() {
       return;
     }
     setIsCartOpen(false);
-    if (!userPhone) {
+    if (!user) {
       setPendingCheckout(true);
       setIsAuthOpen(true);
     } else {
@@ -163,9 +231,7 @@ export default function App() {
     }
   };
 
-  const handleAuthVerified = (phone, token) => {
-    setUserPhone(phone);
-    if (token) localStorage.setItem('bb_auth_token', token);
+  const handleAuthVerified = () => {
     setIsAuthOpen(false);
     if (pendingCheckout) {
       setPendingCheckout(false);
@@ -173,71 +239,49 @@ export default function App() {
     }
   };
 
-  const handleLogout = () => {
-    setUserPhone('');
-    localStorage.removeItem('bb_auth_token');
-  };
-
-  const handlePaymentSuccess = (method) => {
-    const newOrder = {
-      id: `BB-${Math.floor(1000 + Math.random() * 9000)}`,
-      date: 'Just now',
-      status: 'Active',
-      fulfillment,
-      paymentMethod: method.toUpperCase(),
-      locationName: selectedLocation?.name || 'Indiranagar',
-      deliveryPin: String(Math.floor(1000 + Math.random() * 9000)),
-      total: bill.grandTotal,
-      items: cart.map((i) => ({
-        sizeId: i.sizeId,
-        sizeLabel: i.sizeLabel,
-        spice: i.spice,
-        addons: i.addons?.map((a) => a.name) || [],
-        qty: i.qty,
-        unitPrice: i.unitPrice,
-      })),
-    };
-
-    setActiveOrder(newOrder);
-    setTrackingStage(0);
-    setPastOrders((prev) => [{ ...newOrder, status: 'Placed' }, ...prev]);
+  const handlePaymentSuccess = (order) => {
+    setActiveOrder(order);
+    setPastOrders((prev) => [order, ...prev]);
     setCart([]);
     setAppliedPromo(null);
     setIsPaymentOpen(false);
-    setActiveTab('track');
+    navigate('/track');
   };
 
   const handleReorder = (order) => {
-    const first = order.items[0];
+    const first = order.order_items?.[0];
     if (!first) return;
-    const sizeObj =
-      BIRYANI_PRODUCT.sizes.find((s) => s.id === first.sizeId) || BIRYANI_PRODUCT.sizes[1];
+    const product = catalog?.menuItems?.[0];
+    const variant =
+      product?.variants?.find((v) => v.id === first.variant_id) || product?.variants?.[1];
+    if (!variant) return;
     handleAddToCart({
-      cartItemId: `${sizeObj.id}-Medium-`,
-      name: BIRYANI_PRODUCT.name,
-      sizeId: sizeObj.id,
-      sizeLabel: sizeObj.label,
-      spice: first.spice || 'Medium',
+      cartItemId: `${variant.id}-Medium-`,
+      itemType: 'menu_item',
+      menuItemId: product.id,
+      variantId: variant.id,
+      name: product.name,
+      sizeId: variant.code,
+      sizeLabel: variant.label,
+      spice: first.spice_label || 'Medium',
       addons: [],
-      unitPrice: sizeObj.price,
+      unitPrice: Math.round(variant.price_paise / 100),
       qty: first.qty || 1,
     });
-    setActiveTab('menu');
+    navigate('/');
     setIsCartOpen(true);
   };
 
   return (
     <div className="min-h-screen bg-[#FFF4DE] text-[#211F1B] pb-24">
-      {/* Top Sticky Header */}
       <header className="sticky top-0 z-30 bg-[#FFF4DE]/95 backdrop-blur-md border-b-2 border-[#211F1B]">
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
-          <button onClick={() => setActiveTab('menu')} className="text-left cursor-pointer">
+          <button onClick={() => navigate('/')} className="text-left cursor-pointer">
             <BrandLogo compact />
           </button>
         </div>
       </header>
 
-      {/* Non-Serviceable Warning Banner */}
       {!selectedLocation?.serviceable && (
         <div className="bg-red-600 text-white px-4 py-2.5 text-xs font-bold flex items-center justify-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -251,57 +295,81 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Content */}
       <main className="max-w-3xl mx-auto px-4 pt-5">
-        {activeTab === 'menu' && (
-          <MenuCustomizer
-            cart={cart}
-            onQuickAdd={handleQuickAdd}
-            onUpdateSizeQty={handleUpdateSizeQty}
-            onAddCustomized={handleAddToCart}
-            selectedLocation={selectedLocation}
-            onOpenLocation={() => setIsLocationOpen(true)}
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <MenuCustomizer
+                catalog={catalog}
+                cart={cart}
+                onQuickAdd={handleQuickAdd}
+                onUpdateSizeQty={handleUpdateSizeQty}
+                onAddCustomized={handleAddToCart}
+                selectedLocation={selectedLocation}
+                onOpenLocation={() => setIsLocationOpen(true)}
+              />
+            }
           />
-        )}
-
-        {activeTab === 'track' && (
-          activeOrder ? (
-            <LiveTrackingScreen
-              order={activeOrder}
-              stageIndex={trackingStage}
-              onAdvanceStage={() => setTrackingStage((s) => Math.min(4, s + 1))}
-              onBackToMenu={() => setActiveTab('menu')}
-            />
-          ) : (
-            <div className="bg-white border-2 border-[#211F1B] rounded-3xl p-8 text-center shadow-[4px_4px_0px_#211F1B]">
-              <Navigation className="w-10 h-10 text-[#F15A24] mx-auto mb-3" />
-              <h2 className="font-display font-bold text-xl">No Active Order</h2>
-              <p className="text-sm text-[#211F1B]/65 mt-1">
-                Place a biryani order to watch live kitchen prep and rider tracking here.
-              </p>
-              <button
-                onClick={() => setActiveTab('menu')}
-                className="mt-4 px-5 py-2.5 rounded-xl bg-[#F15A24] text-white font-bold text-sm border-2 border-[#211F1B] cursor-pointer"
-              >
-                Order Biryani
-              </button>
-            </div>
-          )
-        )}
-
-        {activeTab === 'account' && (
-          <AccountScreen
-            userPhone={userPhone}
-            pastOrders={pastOrders}
-            selectedLocation={selectedLocation}
-            onReorder={handleReorder}
-            onLogout={handleLogout}
-            onOpenLogin={() => setIsAuthOpen(true)}
+          <Route path="/login" element={<LoginPage />} />
+          <Route
+            path="/track"
+            element={
+              <ProtectedRoute>
+                {activeOrder ? (
+                  <LiveTrackingScreen
+                    order={activeOrder}
+                    delivery={activeDelivery}
+                    onBackToMenu={() => navigate('/')}
+                  />
+                ) : (
+                  <div className="bg-white border-2 border-[#211F1B] rounded-3xl p-8 text-center shadow-[4px_4px_0px_#211F1B]">
+                    <Navigation className="w-10 h-10 text-[#F15A24] mx-auto mb-3" />
+                    <h2 className="font-display font-bold text-xl">No Active Order</h2>
+                    <p className="text-sm text-[#211F1B]/65 mt-1">
+                      Place a biryani order to watch live kitchen prep and rider tracking here.
+                    </p>
+                    <button
+                      onClick={() => navigate('/')}
+                      className="mt-4 px-5 py-2.5 rounded-xl bg-[#F15A24] text-white font-bold text-sm border-2 border-[#211F1B] cursor-pointer"
+                    >
+                      Order Biryani
+                    </button>
+                  </div>
+                )}
+              </ProtectedRoute>
+            }
           />
-        )}
+          <Route
+            path="/account"
+            element={
+              <ProtectedRoute>
+                <AccountScreen
+                  userPhone={profile?.phone || user?.phone || ''}
+                  fullName={profile?.full_name || ''}
+                  pastOrders={pastOrders}
+                  selectedLocation={selectedLocation}
+                  onReorder={handleReorder}
+                  onLogout={async () => {
+                    await signOut();
+                    navigate('/');
+                  }}
+                  onOpenLogin={() => navigate('/login')}
+                />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/kitchen"
+            element={
+              <ProtectedRoute>
+                <KitchenDashboard />
+              </ProtectedRoute>
+            }
+          />
+        </Routes>
       </main>
 
-      {/* Domino's-style Floating Cart Bar (Total quantity of all 3 combined) */}
       {cartCount > 0 && activeTab === 'menu' && (
         <div className="fixed bottom-[66px] inset-x-0 z-30 px-4 pb-2 pointer-events-none">
           <div className="max-w-3xl mx-auto pointer-events-auto">
@@ -326,11 +394,10 @@ export default function App() {
         </div>
       )}
 
-      {/* Bottom Mobile Navigation */}
       <nav className="fixed bottom-0 inset-x-0 z-30 bg-white border-t-2 border-[#211F1B]">
         <div className="max-w-3xl mx-auto grid grid-cols-3">
           <button
-            onClick={() => setActiveTab('menu')}
+            onClick={() => navigate('/')}
             className={`py-3 flex flex-col items-center gap-1 text-xs font-bold cursor-pointer ${
               activeTab === 'menu' ? 'text-[#F15A24]' : 'text-[#211F1B]/60'
             }`}
@@ -339,19 +406,19 @@ export default function App() {
             Menu
           </button>
           <button
-            onClick={() => setActiveTab('track')}
+            onClick={() => navigate('/track')}
             className={`py-3 flex flex-col items-center gap-1 text-xs font-bold cursor-pointer relative ${
               activeTab === 'track' ? 'text-[#F15A24]' : 'text-[#211F1B]/60'
             }`}
           >
             <Navigation className="w-5 h-5" />
             Track Order
-            {activeOrder && trackingStage < 4 && (
+            {activeOrder && !['delivered', 'cancelled'].includes(activeOrder.status) && (
               <span className="absolute top-2 right-1/3 w-2 h-2 rounded-full bg-[#F15A24] animate-ping" />
             )}
           </button>
           <button
-            onClick={() => setActiveTab('account')}
+            onClick={() => navigate('/account')}
             className={`py-3 flex flex-col items-center gap-1 text-xs font-bold cursor-pointer ${
               activeTab === 'account' ? 'text-[#F15A24]' : 'text-[#211F1B]/60'
             }`}
@@ -362,7 +429,6 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Modals & Drawers */}
       <LocationGateModal
         isOpen={isLocationOpen}
         onClose={() => setIsLocationOpen(false)}
@@ -374,6 +440,7 @@ export default function App() {
         isOpen={isCartOpen}
         onClose={() => setIsCartOpen(false)}
         cart={cart}
+        upsells={catalog?.upsells || []}
         onUpdateQty={handleUpdateQty}
         onRemoveItem={handleRemoveItem}
         onAddUpsell={handleAddUpsell}
@@ -402,7 +469,12 @@ export default function App() {
         onClose={() => setIsPaymentOpen(false)}
         grandTotal={bill.grandTotal}
         fulfillment={fulfillment}
-        userPhone={userPhone}
+        userPhone={profile?.phone || user?.phone || ''}
+        userName={profile?.full_name || ''}
+        cart={cart}
+        selectedLocation={selectedLocation}
+        appliedPromo={appliedPromo}
+        instructions={instructions}
         onPaymentSuccess={handlePaymentSuccess}
       />
     </div>
