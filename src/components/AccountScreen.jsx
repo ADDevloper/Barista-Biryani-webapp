@@ -65,7 +65,7 @@ export function AccountScreen({
         <div>
           <div className="text-xs font-bold uppercase text-[#8D351F]">Active Delivery Address</div>
           <div className="font-bold text-sm text-[#211F1B]">
-            {selectedLocation ? `${selectedLocation.name}, ${selectedLocation.city || 'Bengaluru'}` : 'No address selected'}
+            {selectedLocation ? `${selectedLocation.name}, ${selectedLocation.city || 'Raipur'}` : 'No address selected'}
           </div>
         </div>
       </div>

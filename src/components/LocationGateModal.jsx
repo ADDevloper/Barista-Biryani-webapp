@@ -81,8 +81,8 @@ export function LocationGateModal({ isOpen, onClose, selectedLocation, onSelectL
       .then((gmaps) => {
         if (cancelled || !mapContainerRef.current) return;
 
-        const initialLat = selectedLocation?.lat || 12.9784;
-        const initialLng = selectedLocation?.lng || 77.6408;
+        const initialLat = selectedLocation?.lat || 21.22565536329738;
+        const initialLng = selectedLocation?.lng || 81.63527168808127;
 
         const map = new gmaps.Map(mapContainerRef.current, {
           center: { lat: initialLat, lng: initialLng },
@@ -234,7 +234,7 @@ export function LocationGateModal({ isOpen, onClose, selectedLocation, onSelectL
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search area, street (e.g. Indiranagar 100 ft)..."
+              placeholder="Search area, street (e.g. Tikrapara, Raipur)..."
               className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white border-2 border-[#211F1B]/20 focus:border-[#F15A24] outline-none text-sm font-medium"
             />
             {searching && (

@@ -24,7 +24,7 @@ Deno.serve(async (req) => {
       return jsonResponse({
         name: shortName || data?.display_name || `GPS (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
         fullAddress: data?.display_name || '',
-        city: addr.city || addr.town || addr.state_district || 'Bengaluru',
+        city: addr.city || addr.town || addr.state_district || 'Raipur',
       });
     }
 

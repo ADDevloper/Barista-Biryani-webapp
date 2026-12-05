@@ -1,11 +1,11 @@
 -- Barista Biryani: Initial Seed Data
 
 insert into public.kitchen_config (id, name, lat, lng, is_accepting_orders, prep_time_mins, packaging_fee_paise, gst_percent)
-values (1, 'Barista Biryani Cloud Kitchen', 12.9784, 77.6408, true, 22, 2500, 5.00)
+values (1, 'Barista Biryani Cloud Kitchen', 21.22565536329738, 81.63527168808127, true, 22, 2500, 5.00)
 on conflict (id) do nothing;
 
 insert into public.serviceable_zones (name, city, center_lat, center_lng, max_radius_km, base_fee_paise, per_km_fee_paise, max_fee_paise, is_active)
-values ('Indiranagar Primary Zone', 'Bengaluru', 12.9784, 77.6408, 6.00, 2500, 500, 6500, true);
+values ('Raipur Primary Zone', 'Raipur', 21.22565536329738, 81.63527168808127, 6.00, 2500, 500, 6500, true);
 
 insert into public.categories (slug, name, sort_order, is_active)
 values ('signature-biryani', 'Signature Dum Biryani', 1, true);

@@ -18,10 +18,10 @@ import { KitchenDashboard } from './components/KitchenDashboard';
 
 const DEFAULT_LOCATION = {
   id: 'loc-1',
-  name: 'Indiranagar, 100 Feet Road',
-  city: 'Bengaluru',
-  lat: 12.9784,
-  lng: 77.6408,
+  name: 'Tikrapara, Bhagat Singh Chowk',
+  city: 'Raipur',
+  lat: 21.22565536329738,
+  lng: 81.63527168808127,
   eta: '25 mins',
   fee: 35,
   serviceable: true,

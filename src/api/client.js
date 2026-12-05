@@ -126,7 +126,7 @@ export async function reverseGeocode(lat, lng) {
     body: { mode: 'reverse', lat, lng },
   });
   if (error || !data) {
-    return { name: `GPS (${lat.toFixed(4)}, ${lng.toFixed(4)})`, city: 'Bengaluru' };
+    return { name: `GPS (${lat.toFixed(4)}, ${lng.toFixed(4)})`, city: 'Raipur' };
   }
   return data;
 }

@@ -58,7 +58,7 @@ export function PaymentModal({
         addressSnapshot: selectedLocation
           ? {
               name: selectedLocation.name,
-              city: selectedLocation.city || 'Bengaluru',
+              city: selectedLocation.city || 'Raipur',
               lat: selectedLocation.lat,
               lng: selectedLocation.lng,
             }
